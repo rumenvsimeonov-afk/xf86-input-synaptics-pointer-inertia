@@ -101,6 +101,7 @@ Atom prop_pointer_inertia_behavior = 0;
 Atom prop_pointer_inertia_clickgen_tap_time = 0;
 Atom prop_pointer_inertia_drag_lock = 0;
 Atom prop_pointer_inertia_drag_lock_cancel = 0;
+Atom prop_pointer_inertia_state_dump = 0;
 Atom prop_pointer_inertia_debug = 0;
 Atom prop_product_id = 0;
 Atom prop_device_node = 0;
@@ -441,6 +442,11 @@ InitDeviceProperties(InputInfoPtr pInfo)
     prop_pointer_inertia_drag_lock_cancel =
         InitAtom(pInfo->dev, SYNAPTICS_PROP_POINTER_INERTIA_DRAG_LOCK_CANCEL,
                  8, 1, values);
+
+    values[0] = 0;
+    prop_pointer_inertia_state_dump =
+        InitAtom(pInfo->dev, SYNAPTICS_PROP_POINTER_INERTIA_STATE_DUMP, 8, 1,
+                 values);
 
     prop_pointer_inertia_debug =
         InitAtom(pInfo->dev, SYNAPTICS_PROP_POINTER_INERTIA_DEBUG, 8, 1,
@@ -1012,6 +1018,19 @@ SetProperty(DeviceIntPtr dev, Atom property, XIPropertyValuePtr prop,
 
         if (!checkonly && cancel)
             SynapticsPointerInertiaCancelDragLock(pInfo);
+    }
+    else if (property == prop_pointer_inertia_state_dump) {
+        CARD8 dump;
+
+        if (prop->size != 1 || prop->format != 8 || prop->type != XA_INTEGER)
+            return BadMatch;
+
+        dump = *(CARD8 *) prop->data;
+        if (dump > 1)
+            return BadValue;
+
+        if (!checkonly && dump)
+            SynapticsPointerInertiaDumpState(pInfo);
     }
     else if (property == prop_pointer_inertia_debug) {
         CARD8 enabled;

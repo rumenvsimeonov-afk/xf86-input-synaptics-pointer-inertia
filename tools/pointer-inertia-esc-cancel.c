@@ -1,5 +1,6 @@
 /*
  * Listen for Escape and request pointer-inertia drag-lock cancellation.
+ * Left Shift + Escape requests a one-shot pointer-inertia state dump instead.
  *
  * This helper intentionally runs outside the input driver. X.Org input
  * drivers do not receive each other's event streams, so keyboard-triggered
@@ -19,12 +20,93 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "synaptics-properties.h"
 
 static const char *device_name;
 static int verbose;
+static int left_shift_down;
+
+static void
+copy_recent_snapshot_lines(FILE *out, const char *path)
+{
+    char lines[80][2048];
+    char buffer[2048];
+    int count = 0;
+    FILE *in;
+
+    in = fopen(path, "r");
+    if (!in) {
+        fprintf(out, "Cannot read %s\n", path);
+        return;
+    }
+
+    while (fgets(buffer, sizeof(buffer), in)) {
+        if (!strstr(buffer, "Pointer inertia snapshot"))
+            continue;
+
+        snprintf(lines[count % 80], sizeof(lines[0]), "%s", buffer);
+        count++;
+    }
+
+    fclose(in);
+
+    if (count == 0) {
+        fprintf(out, "No Pointer inertia snapshot lines found in %s\n", path);
+        return;
+    }
+
+    for (int i = count > 80 ? count - 80 : 0; i < count; i++)
+        fputs(lines[i % 80], out);
+}
+
+static void
+write_snapshot_file(int deviceid)
+{
+    const char *home;
+    char dir[1024];
+    char path[1200];
+    char stamp[64];
+    time_t now;
+    struct tm local;
+    FILE *out;
+
+    usleep(200000);
+
+    home = getenv("HOME");
+    if (!home || !home[0])
+        home = "/tmp";
+
+    snprintf(dir, sizeof(dir), "%s/input-diagnostics", home);
+    mkdir(dir, 0755);
+
+    now = time(NULL);
+    localtime_r(&now, &local);
+    strftime(stamp, sizeof(stamp), "%Y%m%d_%H%M%S", &local);
+    snprintf(path, sizeof(path), "%s/pointer-inertia-state-%s.log", dir,
+             stamp);
+
+    out = fopen(path, "w");
+    if (!out) {
+        if (verbose)
+            fprintf(stderr, "Could not write %s\n", path);
+        return;
+    }
+
+    fprintf(out, "wall=");
+    strftime(stamp, sizeof(stamp), "%F %T %z", &local);
+    fprintf(out, "%s\n", stamp);
+    fprintf(out, "deviceid=%d\n\n", deviceid);
+
+    copy_recent_snapshot_lines(out, "/var/log/Xorg.0.log");
+    fclose(out);
+
+    if (verbose)
+        fprintf(stderr, "Pointer inertia state file: %s\n", path);
+}
 
 static void
 usage(int status)
@@ -32,7 +114,7 @@ usage(int status)
     fprintf(stderr,
             "Usage: pointer-inertia-esc-cancel [-n device-name] [-v]\n"
             "  -n  Use the named touchpad instead of auto-detecting one\n"
-            "  -v  Print a line each time Escape requests cancellation\n");
+            "  -v  Print a line each time Escape requests cancellation or dump\n");
     exit(status);
 }
 
@@ -85,29 +167,30 @@ find_touchpad(Display *display, Atom cancel_property)
 }
 
 static void
-trigger_cancel(Display *display, int deviceid, Atom cancel_property)
+trigger_property(Display *display, int deviceid, Atom property,
+                 const char *description)
 {
     unsigned char value;
 
     value = 0;
-    XIChangeProperty(display, deviceid, cancel_property, XA_INTEGER, 8,
+    XIChangeProperty(display, deviceid, property, XA_INTEGER, 8,
                      PropModeReplace, &value, 1);
     value = 1;
-    XIChangeProperty(display, deviceid, cancel_property, XA_INTEGER, 8,
+    XIChangeProperty(display, deviceid, property, XA_INTEGER, 8,
                      PropModeReplace, &value, 1);
     value = 0;
-    XIChangeProperty(display, deviceid, cancel_property, XA_INTEGER, 8,
+    XIChangeProperty(display, deviceid, property, XA_INTEGER, 8,
                      PropModeReplace, &value, 1);
     XFlush(display);
 
     if (verbose)
-        fprintf(stderr, "Escape requested drag-lock cancellation\n");
+        fprintf(stderr, "%s\n", description);
 }
 
 static void
-select_raw_escape_events(Display *display)
+select_raw_keyboard_events(Display *display)
 {
-    unsigned char mask[XIMaskLen(XI_RawKeyPress)] = { 0 };
+    unsigned char mask[XIMaskLen(XI_RawKeyRelease)] = { 0 };
     XIEventMask event_mask;
     int major = 2;
     int minor = 0;
@@ -118,6 +201,7 @@ select_raw_escape_events(Display *display)
     }
 
     XISetMask(mask, XI_RawKeyPress);
+    XISetMask(mask, XI_RawKeyRelease);
     event_mask.deviceid = XIAllMasterDevices;
     event_mask.mask_len = sizeof(mask);
     event_mask.mask = mask;
@@ -131,6 +215,7 @@ main(int argc, char **argv)
 {
     Display *display;
     Atom cancel_property;
+    Atom dump_property;
     int xi_opcode;
     int xi_event;
     int xi_error;
@@ -174,13 +259,20 @@ main(int argc, char **argv)
         return 1;
     }
 
+    dump_property =
+        XInternAtom(display, SYNAPTICS_PROP_POINTER_INERTIA_STATE_DUMP, True);
+    if (dump_property == None) {
+        fprintf(stderr, "Pointer inertia state dump property is absent.\n");
+        return 1;
+    }
+
     deviceid = find_touchpad(display, cancel_property);
     if (deviceid < 0) {
         fprintf(stderr, "No touchpad with pointer inertia cancel property found.\n");
         return 1;
     }
 
-    select_raw_escape_events(display);
+    select_raw_keyboard_events(display);
 
     for (;;) {
         XEvent event;
@@ -193,12 +285,26 @@ main(int argc, char **argv)
         if (!XGetEventData(display, &event.xcookie))
             continue;
 
-        if (event.xcookie.evtype == XI_RawKeyPress) {
+        if (event.xcookie.evtype == XI_RawKeyPress ||
+            event.xcookie.evtype == XI_RawKeyRelease) {
             XIRawEvent *raw = event.xcookie.data;
             KeySym keysym = XkbKeycodeToKeysym(display, raw->detail, 0, 0);
 
-            if (keysym == XK_Escape)
-                trigger_cancel(display, deviceid, cancel_property);
+            if (keysym == XK_Shift_L) {
+                left_shift_down = event.xcookie.evtype == XI_RawKeyPress;
+            }
+            else if (event.xcookie.evtype == XI_RawKeyPress &&
+                     keysym == XK_Escape) {
+                if (left_shift_down)
+                    trigger_property(display, deviceid, dump_property,
+                                     "Left Shift+Escape requested pointer inertia state dump");
+                else
+                    trigger_property(display, deviceid, cancel_property,
+                                     "Escape requested drag-lock cancellation");
+
+                if (left_shift_down)
+                    write_snapshot_file(deviceid);
+            }
         }
 
         XFreeEventData(display, &event.xcookie);

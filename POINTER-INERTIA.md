@@ -280,6 +280,28 @@ xinput set-prop "TOUCHPAD NAME" \
   "Synaptics Pointer Inertia Debug" 1
 ```
 
+### Synaptics Pointer Inertia State Dump
+
+One 8-bit boolean control property. Setting it to `1` asks the driver to write
+a one-shot snapshot of pointer-inertia state to the X.Org log. It is intended
+for diagnostics after rare events such as unexpected jumps or missing inertia.
+
+```sh
+xinput set-prop "TOUCHPAD NAME" \
+  "Synaptics Pointer Inertia State Dump" 1
+```
+
+The `pointer-inertia-esc-cancel` helper also supports `Left Shift+Escape` for
+this dump. Plain `Escape` keeps its existing drag-lock cancellation behavior;
+`Left Shift+Escape` only requests a state dump. The helper writes a small
+timestamped copy of recent snapshot lines under `~/input-diagnostics/`.
+
+For a manual one-shot dump without the keyboard helper, use:
+
+```sh
+tools/pointer-inertia-dump-state.sh
+```
+
 ## X.Org configuration
 
 Runtime properties reset when the X.Org session restarts. To enable the
@@ -349,6 +371,9 @@ The following rules are intentional and are not optional tuning controls:
   it leaves the scroll zone before release.
 - When custom drag lock is enabled, the original Synaptics locked-drags
   feature is disabled to avoid two independent drag state machines.
+- Invalid custom drag-lock states are reset automatically. In particular, a
+  stale locked-drag state without a valid virtual tap button is cleared instead
+  of blocking later pointer inertia.
 - Custom drag lock cancellation moves the pointer to screen coordinate `0,0`
   before releasing the virtual button. This avoids accepting a drop at the
   current pointer location in file managers and editors tested so far.

@@ -389,5 +389,6 @@ void InitDeviceProperties(InputInfoPtr pInfo);
 int SetProperty(DeviceIntPtr dev, Atom property, XIPropertyValuePtr prop,
                 BOOL checkonly);
 void SynapticsPointerInertiaCancelDragLock(InputInfoPtr pInfo);
+void SynapticsPointerInertiaDumpState(InputInfoPtr pInfo);
 
 #endif                          /* _SYNAPTICSSTR_H_ */

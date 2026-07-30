@@ -184,6 +184,9 @@
 /* 8 bit (BOOL, 1 value): trigger drag lock cancellation */
 #define SYNAPTICS_PROP_POINTER_INERTIA_DRAG_LOCK_CANCEL "Synaptics Pointer Inertia Drag Lock Cancel"
 
+/* 8 bit (BOOL, 1 value): trigger a one-shot pointer inertia state dump */
+#define SYNAPTICS_PROP_POINTER_INERTIA_STATE_DUMP "Synaptics Pointer Inertia State Dump"
+
 /* 8 bit (BOOL, 1 value): pointer inertia decision logging */
 #define SYNAPTICS_PROP_POINTER_INERTIA_DEBUG "Synaptics Pointer Inertia Debug"
 

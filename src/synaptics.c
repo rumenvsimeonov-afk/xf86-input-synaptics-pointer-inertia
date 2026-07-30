@@ -2074,6 +2074,36 @@ pointer_inertia_drag_lock_release_allowed(SynapticsPrivate *priv)
         priv->tap_state == TS_4;
 }
 
+static Bool
+pointer_inertia_drag_lock_invalid_active(SynapticsPrivate *priv)
+{
+    return priv->pointer_inertia.drag_lock_active &&
+        priv->synpara.pointer_inertia_drag_lock &&
+        !pointer_inertia_drag_lock_virtual_button_active(priv);
+}
+
+static void
+pointer_inertia_drag_lock_reset_invalid(InputInfoPtr pInfo, CARD32 now)
+{
+    SynapticsPrivate *priv = pInfo->private;
+
+    if (!pointer_inertia_drag_lock_invalid_active(priv))
+        return;
+
+    POINTER_INERTIA_LOG(pInfo, priv,
+                        "drag-lock reset invalid active state tap_state=%d tap_button_state=%d tap_button=%d last_buttons=0x%x\n",
+                        priv->tap_state, priv->tap_button_state,
+                        priv->tap_button, priv->lastButtons);
+
+    priv->pointer_inertia.drag_lock_origin_valid = FALSE;
+    priv->pointer_inertia.drag_lock_cancel_pending = FALSE;
+    priv->pointer_inertia.drag_lock_suppress_buttons = FALSE;
+    priv->pointer_inertia.drag_lock_inertia = FALSE;
+    priv->tap_button = 0;
+    SetMovingState(priv, MS_FALSE, now);
+    SetTapState(priv, TS_START, now);
+}
+
 static void
 pointer_inertia_drag_lock_store_origin(InputInfoPtr pInfo)
 {
@@ -2181,6 +2211,238 @@ SynapticsPointerInertiaCancelDragLock(InputInfoPtr pInfo)
 
     priv->tap_button = 0;
     priv->pointer_inertia.drag_lock_suppress_buttons = FALSE;
+}
+
+static const char *
+tap_state_name(enum TapState state)
+{
+    switch (state) {
+    case TS_START:
+        return "TS_START";
+    case TS_1:
+        return "TS_1";
+    case TS_MOVE:
+        return "TS_MOVE";
+    case TS_2A:
+        return "TS_2A";
+    case TS_2B:
+        return "TS_2B";
+    case TS_SINGLETAP:
+        return "TS_SINGLETAP";
+    case TS_3:
+        return "TS_3";
+    case TS_DRAG:
+        return "TS_DRAG";
+    case TS_4:
+        return "TS_4";
+    case TS_5:
+        return "TS_5";
+    case TS_CLICKPAD_MOVE:
+        return "TS_CLICKPAD_MOVE";
+    default:
+        return "UNKNOWN";
+    }
+}
+
+static const char *
+finger_state_name(enum FingerState state)
+{
+    switch (state) {
+    case FS_BLOCKED:
+        return "FS_BLOCKED";
+    case FS_UNTOUCHED:
+        return "FS_UNTOUCHED";
+    case FS_TOUCHED:
+        return "FS_TOUCHED";
+    case FS_PRESSED:
+        return "FS_PRESSED";
+    default:
+        return "UNKNOWN";
+    }
+}
+
+static const char *
+inertia_touch_state_name(enum PointerInertiaTouchState state)
+{
+    switch (state) {
+    case POINTER_INERTIA_TOUCH_NONE:
+        return "NONE";
+    case POINTER_INERTIA_TOUCH_PENDING:
+        return "PENDING";
+    case POINTER_INERTIA_TOUCH_HANDOFF:
+        return "HANDOFF";
+    default:
+        return "UNKNOWN";
+    }
+}
+
+static const char *
+moving_state_name(enum MovingState state)
+{
+    switch (state) {
+    case MS_FALSE:
+        return "MS_FALSE";
+    case MS_TOUCHPAD_RELATIVE:
+        return "MS_TOUCHPAD_RELATIVE";
+    default:
+        return "UNKNOWN";
+    }
+}
+
+void
+SynapticsPointerInertiaDumpState(InputInfoPtr pInfo)
+{
+    SynapticsPrivate *priv = pInfo->private;
+    SynapticsParameters *para = &priv->synpara;
+    CARD32 now = GetTimeInMillis();
+    int sprite_x = 0;
+    int sprite_y = 0;
+
+    miPointerGetPosition(pInfo->dev, &sprite_x, &sprite_y);
+
+    xf86IDrvMsg(pInfo, X_INFO,
+                "Pointer inertia snapshot: now=%u enabled=%d active=%d tracking=%d eligible=%d disqualified=%d flags=0x%x edge_pending=%d touch_state=%d finger_state=%d tap_state=%d tap_button_state=%d tap_button=%d last_buttons=0x%x\n",
+                now, para->pointer_inertia, priv->pointer_inertia.active,
+                priv->pointer_inertia.tracking,
+                priv->pointer_inertia.eligible,
+                priv->pointer_inertia.disqualified,
+                priv->pointer_inertia.disqualify_reasons,
+                priv->pointer_inertia.edge_scroll_pending,
+                priv->pointer_inertia.touch_state,
+                priv->finger_state, priv->tap_state,
+                priv->tap_button_state, priv->tap_button, priv->lastButtons);
+
+    xf86IDrvMsg(pInfo, X_INFO,
+                "Pointer inertia snapshot names: touch_state=%s finger_state=%s tap_state=%s moving_state=%s\n",
+                inertia_touch_state_name(priv->pointer_inertia.touch_state),
+                finger_state_name(priv->finger_state),
+                tap_state_name(priv->tap_state),
+                moving_state_name(priv->moving_state));
+
+    xf86IDrvMsg(pInfo, X_INFO,
+                "Pointer inertia snapshot motion: vx=%.3f vy=%.3f rem_x=%.3f rem_y=%.3f last_dx=%d last_dy=%d hist_count=%d hist_pos=%d total_dist=%.3f touch_age=%u sample_age=%u release_age=%u active_age=%u\n",
+                priv->pointer_inertia.velocity_x,
+                priv->pointer_inertia.velocity_y,
+                priv->pointer_inertia.remainder_x,
+                priv->pointer_inertia.remainder_y,
+                priv->pointer_inertia.last_emitted_dx,
+                priv->pointer_inertia.last_emitted_dy,
+                priv->pointer_inertia.history_count,
+                priv->pointer_inertia.history_pos,
+                priv->pointer_inertia.total_distance,
+                now - priv->pointer_inertia.touch_start_millis,
+                now - priv->pointer_inertia.last_sample_millis,
+                now - priv->pointer_inertia.released_millis,
+                now - priv->pointer_inertia.started_millis);
+
+    xf86IDrvMsg(pInfo, X_INFO,
+                "Pointer inertia snapshot input: hw_x=%d hw_y=%d hw_z=%d hw_fingers=%d hw_millis=%u touch_on_x=%d touch_on_y=%d touch_on_millis=%u packets=%d prev_fingers=%d scroll_edge_v=%d scroll_edge_h=%d scroll_two_v=%d scroll_two_h=%d circ=%d\n",
+                priv->hwState ? priv->hwState->x : 0,
+                priv->hwState ? priv->hwState->y : 0,
+                priv->hwState ? priv->hwState->z : 0,
+                priv->hwState ? priv->hwState->numFingers : 0,
+                priv->hwState ? priv->hwState->millis : 0,
+                priv->touch_on.x, priv->touch_on.y,
+                priv->touch_on.millis, priv->count_packet_finger,
+                priv->prevFingers, priv->vert_scroll_edge_on,
+                priv->horiz_scroll_edge_on, priv->vert_scroll_twofinger_on,
+                priv->horiz_scroll_twofinger_on, priv->circ_scroll_on);
+
+    xf86IDrvMsg(pInfo, X_INFO,
+                "Pointer inertia snapshot move_hist: h0=%d/%d/%u h1=%d/%d/%u h2=%d/%d/%u h3=%d/%d/%u h4=%d/%d/%u\n",
+                priv->move_hist[(priv->hist_index + SYNAPTICS_MOVE_HISTORY) %
+                                SYNAPTICS_MOVE_HISTORY].x,
+                priv->move_hist[(priv->hist_index + SYNAPTICS_MOVE_HISTORY) %
+                                SYNAPTICS_MOVE_HISTORY].y,
+                priv->move_hist[(priv->hist_index + SYNAPTICS_MOVE_HISTORY) %
+                                SYNAPTICS_MOVE_HISTORY].millis,
+                priv->move_hist[(priv->hist_index - 1 + SYNAPTICS_MOVE_HISTORY) %
+                                SYNAPTICS_MOVE_HISTORY].x,
+                priv->move_hist[(priv->hist_index - 1 + SYNAPTICS_MOVE_HISTORY) %
+                                SYNAPTICS_MOVE_HISTORY].y,
+                priv->move_hist[(priv->hist_index - 1 + SYNAPTICS_MOVE_HISTORY) %
+                                SYNAPTICS_MOVE_HISTORY].millis,
+                priv->move_hist[(priv->hist_index - 2 + SYNAPTICS_MOVE_HISTORY) %
+                                SYNAPTICS_MOVE_HISTORY].x,
+                priv->move_hist[(priv->hist_index - 2 + SYNAPTICS_MOVE_HISTORY) %
+                                SYNAPTICS_MOVE_HISTORY].y,
+                priv->move_hist[(priv->hist_index - 2 + SYNAPTICS_MOVE_HISTORY) %
+                                SYNAPTICS_MOVE_HISTORY].millis,
+                priv->move_hist[(priv->hist_index - 3 + SYNAPTICS_MOVE_HISTORY) %
+                                SYNAPTICS_MOVE_HISTORY].x,
+                priv->move_hist[(priv->hist_index - 3 + SYNAPTICS_MOVE_HISTORY) %
+                                SYNAPTICS_MOVE_HISTORY].y,
+                priv->move_hist[(priv->hist_index - 3 + SYNAPTICS_MOVE_HISTORY) %
+                                SYNAPTICS_MOVE_HISTORY].millis,
+                priv->move_hist[(priv->hist_index - 4 + SYNAPTICS_MOVE_HISTORY) %
+                                SYNAPTICS_MOVE_HISTORY].x,
+                priv->move_hist[(priv->hist_index - 4 + SYNAPTICS_MOVE_HISTORY) %
+                                SYNAPTICS_MOVE_HISTORY].y,
+                priv->move_hist[(priv->hist_index - 4 + SYNAPTICS_MOVE_HISTORY) %
+                                SYNAPTICS_MOVE_HISTORY].millis);
+
+    {
+        SynapticsMoveHistRec samples[8];
+
+        for (int i = 0; i < 8; i++) {
+            int index =
+                (priv->pointer_inertia.history_pos - 1 - i +
+                 SYNAPTICS_POINTER_INERTIA_HISTORY) %
+                SYNAPTICS_POINTER_INERTIA_HISTORY;
+
+            if (i < priv->pointer_inertia.history_count)
+                samples[i] = priv->pointer_inertia.history[index];
+            else
+                memset(&samples[i], 0, sizeof(samples[i]));
+        }
+
+        xf86IDrvMsg(pInfo, X_INFO,
+                    "Pointer inertia snapshot inertia_hist: p0=%d/%d/%u p1=%d/%d/%u p2=%d/%d/%u p3=%d/%d/%u p4=%d/%d/%u p5=%d/%d/%u p6=%d/%d/%u p7=%d/%d/%u\n",
+                    samples[0].x, samples[0].y, samples[0].millis,
+                    samples[1].x, samples[1].y, samples[1].millis,
+                    samples[2].x, samples[2].y, samples[2].millis,
+                    samples[3].x, samples[3].y, samples[3].millis,
+                    samples[4].x, samples[4].y, samples[4].millis,
+                    samples[5].x, samples[5].y, samples[5].millis,
+                    samples[6].x, samples[6].y, samples[6].millis,
+                    samples[7].x, samples[7].y, samples[7].millis);
+    }
+
+    xf86IDrvMsg(pInfo, X_INFO,
+                "Pointer inertia snapshot drag: drag_lock_enabled=%d active=%d inertia=%d suppress_buttons=%d origin_valid=%d cancel_pending=%d origin_x=%d origin_y=%d sprite_valid=%d sprite_x=%d sprite_y=%d screen_x=%d screen_y=%d blocked_x=%d blocked_y=%d\n",
+                para->pointer_inertia_drag_lock,
+                priv->pointer_inertia.drag_lock_active,
+                priv->pointer_inertia.drag_lock_inertia,
+                priv->pointer_inertia.drag_lock_suppress_buttons,
+                priv->pointer_inertia.drag_lock_origin_valid,
+                priv->pointer_inertia.drag_lock_cancel_pending,
+                priv->pointer_inertia.drag_lock_origin_x,
+                priv->pointer_inertia.drag_lock_origin_y,
+                priv->pointer_inertia.sprite_valid,
+                priv->pointer_inertia.sprite_x,
+                priv->pointer_inertia.sprite_y,
+                sprite_x, sprite_y,
+                priv->pointer_inertia.blocked_x_ticks,
+                priv->pointer_inertia.blocked_y_ticks);
+
+    xf86IDrvMsg(pInfo, X_INFO,
+                "Pointer inertia snapshot params: min_v=%.3f start_mul=%.3f decay=%.3f stop_v=%.3f min_dist=%.3f min_touch=%d stale=%d stop_touch=%d retouch_arm=%d max_duration=%d velocity_samples=%d tail_samples=%d restart=%d edge_exit=%d clickgen_tap=%d debug=%d\n",
+                para->pointer_inertia_min_velocity,
+                para->pointer_inertia_start_multiplier,
+                para->pointer_inertia_decay_time,
+                para->pointer_inertia_stop_velocity,
+                para->pointer_inertia_min_distance,
+                para->pointer_inertia_min_touch_time,
+                para->pointer_inertia_velocity_stale_time,
+                para->pointer_inertia_stop_touch_time,
+                para->pointer_inertia_retouch_arm_time,
+                para->pointer_inertia_max_duration,
+                para->pointer_inertia_velocity_samples,
+                para->pointer_inertia_tail_samples,
+                para->pointer_inertia_restart_after_stop,
+                para->pointer_inertia_edge_scroll_exit,
+                para->pointer_inertia_clickgen_tap_time,
+                para->pointer_inertia_debug);
 }
 
 static int
@@ -3949,6 +4211,9 @@ HandleState(InputInfoPtr pInfo, struct SynapticsHwState *hw, CARD32 now,
         finger >= FS_TOUCHED && priv->finger_state < FS_TOUCHED;
     touch_released =
         finger < FS_TOUCHED && priv->finger_state >= FS_TOUCHED;
+
+    if (para->pointer_inertia)
+        pointer_inertia_drag_lock_reset_invalid(pInfo, now);
 
     if (para->pointer_inertia && priv->pointer_inertia.active &&
         touch_started &&
