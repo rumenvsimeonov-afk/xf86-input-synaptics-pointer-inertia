@@ -802,6 +802,12 @@ set_default_parameters(InputInfoPtr pInfo)
         xf86SetBoolOption(opts, "PointerInertiaEdgeScrollExit", TRUE);
     pars->pointer_inertia_clickgen_tap_time =
         xf86SetIntOption(opts, "PointerInertiaClickGenTapTime", 128);
+    pars->pointer_inertia_tap_min_contact =
+        xf86SetIntOption(opts, "PointerInertiaTapMinContact", 0);
+    pars->pointer_inertia_tap_min_release =
+        xf86SetIntOption(opts, "PointerInertiaTapMinRelease", 0);
+    pars->pointer_inertia_tap_min_contact = MAX(0, pars->pointer_inertia_tap_min_contact);
+    pars->pointer_inertia_tap_min_release = MAX(0, pars->pointer_inertia_tap_min_release);
     pars->pointer_inertia_drag_lock =
         xf86SetBoolOption(opts, "PointerInertiaDragLock", FALSE);
     pars->pointer_inertia_drag_lock_timeout =
@@ -1959,6 +1965,7 @@ SetTapState(SynapticsPrivate * priv, enum TapState tap_state, CARD32 millis)
         priv->tap_button_state = TBS_BUTTON_UP;
         priv->tap_max_fingers = 0;
         priv->pointer_inertia.drag_lock_active = FALSE;
+        priv->pointer_inertia.drag_lock_release_pending = FALSE;
         break;
     case TS_1:
         priv->tap_button_state = TBS_BUTTON_UP;
@@ -1997,6 +2004,7 @@ static int
 GetTimeOut(SynapticsPrivate * priv)
 {
     SynapticsParameters *para = &priv->synpara;
+    int timeout;
 
     switch (priv->tap_state) {
     case TS_1:
@@ -2006,15 +2014,22 @@ GetTimeOut(SynapticsPrivate * priv)
     case TS_SINGLETAP:
         return para->click_time;
     case TS_2A:
-        return para->single_tap_timeout;
     case TS_2B:
-        return para->tap_time_2;
+        timeout = priv->tap_state == TS_2A ? para->single_tap_timeout :
+            para->tap_time_2;
+        if (para->pointer_inertia && para->pointer_inertia_tap_min_release > 0)
+            timeout = MAX(timeout, para->pointer_inertia_tap_min_release);
+        return timeout;
     case TS_4:
         if (priv->pointer_inertia.drag_lock_active &&
             para->pointer_inertia_drag_lock) {
-            if (para->pointer_inertia_drag_lock_timeout > 0)
-                return para->pointer_inertia_drag_lock_timeout;
-            return -1;
+            timeout = para->pointer_inertia_drag_lock_timeout;
+            if (priv->pointer_inertia.drag_lock_release_pending) {
+                int release_time = para->pointer_inertia ?
+                    para->pointer_inertia_tap_min_release : 0;
+                return timeout > 0 ? MIN(timeout, release_time) : release_time;
+            }
+            return timeout > 0 ? timeout : -1;
         }
         return para->locked_drag_time;
     default:
@@ -2453,6 +2468,8 @@ HandleTapProcessing(InputInfoPtr pInfo, SynapticsPrivate * priv,
 {
     SynapticsParameters *para = &priv->synpara;
     Bool touch, release, is_timeout, move, press;
+    Bool short_contact, short_release;
+    CARD32 elapsed = now - priv->touch_on.millis;
     int timeleft, timeout;
     enum EdgeType edge;
     int delay = 1000000000;
@@ -2463,6 +2480,10 @@ HandleTapProcessing(InputInfoPtr pInfo, SynapticsPrivate * priv,
 
     touch = finger >= FS_TOUCHED && priv->finger_state == FS_UNTOUCHED;
     release = finger == FS_UNTOUCHED && priv->finger_state >= FS_TOUCHED;
+    short_contact = release && para->pointer_inertia &&
+        elapsed < (CARD32) para->pointer_inertia_tap_min_contact;
+    short_release = touch && para->pointer_inertia &&
+        elapsed < (CARD32) para->pointer_inertia_tap_min_release;
     move = (finger >= FS_TOUCHED &&
             (priv->tap_max_fingers <=
              ((priv->horiz_scroll_twofinger_on ||
@@ -2512,6 +2533,13 @@ HandleTapProcessing(InputInfoPtr pInfo, SynapticsPrivate * priv,
             goto restart;
         }
         else if (release) {
+            if (short_contact) {
+                POINTER_INERTIA_LOG(pInfo, priv,
+                                    "tap rejected: contact duration=%u ms\n",
+                                    elapsed);
+                SetTapState(priv, TS_START, now);
+                break;
+            }
             edge = edge_detection(priv, priv->touch_on.x, priv->touch_on.y);
             SelectTapButton(priv, edge);
             /* Disable taps outside of the active area */
@@ -2532,16 +2560,16 @@ HandleTapProcessing(InputInfoPtr pInfo, SynapticsPrivate * priv,
         }
         break;
     case TS_2A:
-        if (touch) {
-            if (para->pointer_inertia_drag_lock)
-                pointer_inertia_drag_lock_store_origin(pInfo);
-            SetTapState(priv, TS_3, now);
-        }
-        else if (is_timeout)
-            SetTapState(priv, TS_SINGLETAP, now);
-        break;
     case TS_2B:
-        if (touch) {
+        if (short_release) {
+            POINTER_INERTIA_LOG(pInfo, priv,
+                                "tap rejected: release duration=%u ms\n",
+                                elapsed);
+            SetMovingState(priv, MS_TOUCHPAD_RELATIVE, now);
+            SetTapState(priv, TS_MOVE, now);
+            goto restart;
+        }
+        else if (touch) {
             if (para->pointer_inertia_drag_lock)
                 pointer_inertia_drag_lock_store_origin(pInfo);
             SetTapState(priv, TS_3, now);
@@ -2579,7 +2607,14 @@ HandleTapProcessing(InputInfoPtr pInfo, SynapticsPrivate * priv,
             goto restart;
         }
         else if (release) {
-            SetTapState(priv, TS_2B, now);
+            if (short_contact) {
+                POINTER_INERTIA_LOG(pInfo, priv,
+                                    "second tap rejected: contact duration=%u ms\n",
+                                    elapsed);
+                SetTapState(priv, TS_START, now);
+            }
+            else
+                SetTapState(priv, TS_2B, now);
         }
         break;
     case TS_DRAG:
@@ -2606,17 +2641,32 @@ HandleTapProcessing(InputInfoPtr pInfo, SynapticsPrivate * priv,
     case TS_4:
         if (priv->pointer_inertia.drag_lock_active &&
             para->pointer_inertia_drag_lock) {
+            Bool cancel_touch = pointer_inertia_drag_lock_cancel_touch(priv, hw);
+
+            if (cancel_touch &&
+                (priv->pointer_inertia.drag_lock_release_pending || !is_timeout)) {
+                pointer_inertia_drag_lock_cancel(priv, hw);
+                SetMovingState(priv, MS_FALSE, now);
+                SetTapState(priv, TS_START, now);
+                break;
+            }
+            if (priv->pointer_inertia.drag_lock_release_pending) {
+                if (touch && short_release) {
+                    priv->pointer_inertia.drag_lock_release_pending = FALSE;
+                }
+                else if (!para->pointer_inertia ||
+                         elapsed >= (CARD32) para->pointer_inertia_tap_min_release) {
+                    pointer_inertia_drag_lock_clear_origin(priv);
+                    SetTapState(priv, TS_START, now);
+                    goto restart;
+                }
+            }
             if (is_timeout) {
                 pointer_inertia_drag_lock_cancel_timeout(priv);
                 SetTapState(priv, TS_START, now);
                 goto restart;
             }
-            if (pointer_inertia_drag_lock_cancel_touch(priv, hw)) {
-                pointer_inertia_drag_lock_cancel(priv, hw);
-                SetMovingState(priv, MS_FALSE, now);
-                SetTapState(priv, TS_START, now);
-            }
-            else if (touch) {
+            if (touch) {
                 SetTapState(priv, TS_5, now);
             }
             break;
@@ -2642,8 +2692,21 @@ HandleTapProcessing(InputInfoPtr pInfo, SynapticsPrivate * priv,
             }
             else if (release) {
                 SetMovingState(priv, MS_FALSE, now);
-                pointer_inertia_drag_lock_clear_origin(priv);
-                SetTapState(priv, TS_START, now);
+                if (short_contact) {
+                    POINTER_INERTIA_LOG(pInfo, priv,
+                                        "drag release rejected: contact duration=%u ms\n",
+                                        elapsed);
+                    SetTapState(priv, TS_4, now);
+                }
+                else if (para->pointer_inertia &&
+                         para->pointer_inertia_tap_min_release > 0) {
+                    priv->pointer_inertia.drag_lock_release_pending = TRUE;
+                    SetTapState(priv, TS_4, now);
+                }
+                else {
+                    pointer_inertia_drag_lock_clear_origin(priv);
+                    SetTapState(priv, TS_START, now);
+                }
             }
             break;
         }
@@ -3916,8 +3979,8 @@ pointer_inertia_stop_touch_click_candidate(InputInfoPtr pInfo, CARD32 now)
         return FALSE;
     if (para->tap_action[F1_TAP] <= 0)
         return FALSE;
-    if (touch_duration >
-        (CARD32) para->pointer_inertia_clickgen_tap_time)
+    if (touch_duration < (CARD32) para->pointer_inertia_tap_min_contact ||
+        touch_duration > (CARD32) para->pointer_inertia_clickgen_tap_time)
         return FALSE;
     if (priv->pointer_inertia.stop_touch_moved ||
         priv->pointer_inertia.stop_touch_disqualified)
@@ -3926,26 +3989,76 @@ pointer_inertia_stop_touch_click_candidate(InputInfoPtr pInfo, CARD32 now)
     return TRUE;
 }
 
-static Bool
-pointer_inertia_maybe_post_stop_click(InputInfoPtr pInfo, CARD32 now)
+static void
+pointer_inertia_post_stop_click(InputInfoPtr pInfo, int button, CARD32 released)
 {
     SynapticsPrivate *priv = (SynapticsPrivate *) pInfo->private;
-    int button;
-
-    if (!pointer_inertia_stop_touch_click_candidate(pInfo, now))
-        return FALSE;
-
-    button = clamp(priv->synpara.tap_action[F1_TAP], 0, SYN_MAX_BUTTONS);
-    if (button <= 0)
-        return FALSE;
 
     post_button_click(pInfo, button);
     POINTER_INERTIA_LOG(pInfo, priv,
                         "stop retouch generated click button=%d duration=%u\n",
                         button,
-                        now -
-                        priv->pointer_inertia.stop_touch_started_millis);
+                        released - priv->pointer_inertia.stop_touch_started_millis);
+}
+
+static Bool
+pointer_inertia_accept_stop_click(InputInfoPtr pInfo, CARD32 now, int *delay)
+{
+    SynapticsPrivate *priv = (SynapticsPrivate *) pInfo->private;
+    SynapticsParameters *para = &priv->synpara;
+    int button = clamp(para->tap_action[F1_TAP], 0, SYN_MAX_BUTTONS);
+
+    if (!pointer_inertia_stop_touch_click_candidate(pInfo, now))
+        return FALSE;
+
+    if (para->pointer_inertia_tap_min_release > 0) {
+        priv->pointer_inertia.pending_stop_click_button = button;
+        priv->pointer_inertia.pending_stop_click_release = now;
+        *delay = MIN(*delay, para->pointer_inertia_tap_min_release);
+    }
+    else {
+        pointer_inertia_post_stop_click(pInfo, button, now);
+    }
     return TRUE;
+}
+
+static void
+pointer_inertia_update_pending_stop_click(InputInfoPtr pInfo, CARD32 now,
+                                          Bool contact, Bool button_pressed,
+                                          int *delay)
+{
+    SynapticsPrivate *priv = (SynapticsPrivate *) pInfo->private;
+    SynapticsParameters *para = &priv->synpara;
+    int button = priv->pointer_inertia.pending_stop_click_button;
+    CARD32 released = priv->pointer_inertia.pending_stop_click_release;
+    int remaining;
+
+    if (!button)
+        return;
+
+    if (!para->pointer_inertia || para->touchpad_off != TOUCHPAD_ON ||
+        button_pressed || priv->lastButtons ||
+        para->pointer_inertia_clickgen_tap_time < POINTER_INERTIA_CLICKGEN_DISABLE_MS ||
+        button != clamp(para->tap_action[F1_TAP], 0, SYN_MAX_BUTTONS)) {
+        priv->pointer_inertia.pending_stop_click_button = 0;
+        return;
+    }
+
+    remaining = TIME_DIFF(released + para->pointer_inertia_tap_min_release, now);
+    if (remaining > 0 && !contact) {
+        *delay = MIN(*delay, remaining);
+        return;
+    }
+
+    priv->pointer_inertia.pending_stop_click_button = 0;
+    if (remaining > 0) {
+        POINTER_INERTIA_LOG(pInfo, priv,
+                            "stop tap rejected: release duration=%u ms\n",
+                            now - released);
+    }
+    else {
+        pointer_inertia_post_stop_click(pInfo, button, released);
+    }
 }
 
 static void
@@ -4122,6 +4235,8 @@ HandleState(InputInfoPtr pInfo, struct SynapticsHwState *hw, CARD32 now,
     Bool suppress_normal_motion = FALSE;
     Bool touch_started;
     Bool touch_released;
+    Bool contact = hw->numFingers > 0;
+    Bool button_pressed = hw->left || hw->right || hw->middle;
 
     /* We need both and x/y, the driver can't handle just one of the two
      * yet. But since it's possible to hit a phys button on non-clickpads
@@ -4212,6 +4327,10 @@ HandleState(InputInfoPtr pInfo, struct SynapticsHwState *hw, CARD32 now,
     touch_released =
         finger < FS_TOUCHED && priv->finger_state >= FS_TOUCHED;
 
+    pointer_inertia_update_pending_stop_click(pInfo, now,
+                                             contact || finger != FS_UNTOUCHED,
+                                             button_pressed, &delay);
+
     if (para->pointer_inertia)
         pointer_inertia_drag_lock_reset_invalid(pInfo, now);
 
@@ -4266,7 +4385,7 @@ HandleState(InputInfoPtr pInfo, struct SynapticsHwState *hw, CARD32 now,
                 release_age >=
                 (CARD32) para->pointer_inertia_retouch_arm_time) {
                 pointer_inertia_stop(pInfo, "confirmed_retouch_release");
-                pointer_inertia_maybe_post_stop_click(pInfo, now);
+                pointer_inertia_accept_stop_click(pInfo, now, &delay);
             }
             else
                 POINTER_INERTIA_LOG(pInfo, priv,
@@ -4315,9 +4434,9 @@ HandleState(InputInfoPtr pInfo, struct SynapticsHwState *hw, CARD32 now,
         }
 
         if (touch_released) {
-            Bool posted_click =
-                pointer_inertia_maybe_post_stop_click(pInfo, now);
-            if (!posted_click &&
+            Bool accepted_click =
+                pointer_inertia_accept_stop_click(pInfo, now, &delay);
+            if (!accepted_click &&
                 para->pointer_inertia_restart_after_stop &&
                 priv->pointer_inertia.tracking)
                 pointer_inertia_try_start(pInfo, now);

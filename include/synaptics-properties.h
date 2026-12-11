@@ -178,6 +178,9 @@
 /* 32 bit (INTEGER, 1 value): tap time for click generation while stopping inertia */
 #define SYNAPTICS_PROP_POINTER_INERTIA_CLICKGEN_TAP_TIME "Synaptics Pointer Inertia ClickGen TapTime"
 
+/* 32 bit (INTEGER, 2 values): minimum tap contact and release times in ms */
+#define SYNAPTICS_PROP_POINTER_INERTIA_TAP_FILTER "Synaptics Pointer Inertia Tap Filter"
+
 /* 32 bit (INTEGER, 3 values): enabled, timeout ms, cancel touch enabled */
 #define SYNAPTICS_PROP_POINTER_INERTIA_DRAG_LOCK "Synaptics Pointer Inertia Drag Lock"
 

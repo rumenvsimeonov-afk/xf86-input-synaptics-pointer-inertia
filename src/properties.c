@@ -99,6 +99,7 @@ Atom prop_pointer_inertia_timing = 0;
 Atom prop_pointer_inertia_sampling = 0;
 Atom prop_pointer_inertia_behavior = 0;
 Atom prop_pointer_inertia_clickgen_tap_time = 0;
+static Atom prop_pointer_inertia_tap_filter = 0;
 Atom prop_pointer_inertia_drag_lock = 0;
 Atom prop_pointer_inertia_drag_lock_cancel = 0;
 Atom prop_pointer_inertia_state_dump = 0;
@@ -430,6 +431,12 @@ InitDeviceProperties(InputInfoPtr pInfo)
     prop_pointer_inertia_clickgen_tap_time =
         InitAtom(pInfo->dev, SYNAPTICS_PROP_POINTER_INERTIA_CLICKGEN_TAP_TIME,
                  32, 1, &para->pointer_inertia_clickgen_tap_time);
+
+    values[0] = para->pointer_inertia_tap_min_contact;
+    values[1] = para->pointer_inertia_tap_min_release;
+    prop_pointer_inertia_tap_filter =
+        InitAtom(pInfo->dev, SYNAPTICS_PROP_POINTER_INERTIA_TAP_FILTER,
+                 32, 2, values);
 
     values[0] = para->pointer_inertia_drag_lock;
     values[1] = para->pointer_inertia_drag_lock_timeout;
@@ -986,6 +993,19 @@ SetProperty(DeviceIntPtr dev, Atom property, XIPropertyValuePtr prop,
             return BadValue;
 
         para->pointer_inertia_clickgen_tap_time = tap_time;
+    }
+    else if (property == prop_pointer_inertia_tap_filter) {
+        const INT32 *times;
+
+        if (prop->size != 2 || prop->format != 32 || prop->type != XA_INTEGER)
+            return BadMatch;
+
+        times = (const INT32 *) prop->data;
+        if (times[0] < 0 || times[1] < 0)
+            return BadValue;
+
+        para->pointer_inertia_tap_min_contact = times[0];
+        para->pointer_inertia_tap_min_release = times[1];
     }
     else if (property == prop_pointer_inertia_drag_lock) {
         INT32 *drag_lock;

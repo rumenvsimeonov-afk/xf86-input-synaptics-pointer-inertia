@@ -244,6 +244,8 @@ typedef struct _SynapticsParameters {
     Bool pointer_inertia_restart_after_stop; /* Same touch may start inertia again */
     Bool pointer_inertia_edge_scroll_exit; /* Allow edge-scroll to pointer transition */
     int pointer_inertia_clickgen_tap_time; /* Stop-touch tap time for click generation */
+    int pointer_inertia_tap_min_contact; /* Minimum tap contact duration in ms */
+    int pointer_inertia_tap_min_release; /* Minimum lift after a tap in ms */
     Bool pointer_inertia_drag_lock; /* Custom locked drag handling */
     int pointer_inertia_drag_lock_timeout; /* Custom locked drag timeout in ms */
     Bool pointer_inertia_drag_lock_cancel; /* Cancel custom locked drag by secondary touch */
@@ -296,7 +298,10 @@ struct _SynapticsPrivateRec {
         int stop_touch_y;
         Bool stop_touch_moved;
         Bool stop_touch_disqualified;
+        int pending_stop_click_button;
+        CARD32 pending_stop_click_release;
         Bool drag_lock_active;
+        Bool drag_lock_release_pending;
         Bool drag_lock_inertia;
         Bool drag_lock_suppress_buttons;
         Bool drag_lock_origin_valid;

@@ -58,12 +58,14 @@ When upgrading an existing installation, the installer preserves any existing
 `POINTER-INERTIA.md` or the example `~/.xsessionrc` if you want the latest
 tuned runtime values.
 
-The pointer inertia extension was implemented by OpenAI Codex at the request
-of Rumen V. Simeonov, who defined the required behavior and performed
-practical testing on Dell touchpad hardware and an HP EliteBook 830 G6. The
-implementation of the extension is Codex's work; the underlying Synaptics
-driver remains the work of its original X.Org contributors under the MIT
-license.
+OpenAI Codex wrote the pointer inertia extension at the request of Rumen V.
+Simeonov. Rumen defined the behavior and tested it on Dell touchpad hardware
+and an HP EliteBook 830 G6. For v0.5.0, Rumen reported false clicks and tested
+the new tap filters on his Dell Latitude 5410. OpenAI Codex wrote the code
+for the tap filters at his request.
+
+The underlying Synaptics driver remains the work of its original X.Org
+contributors under the MIT license.
 
 This extension is experimental and currently targets X.Org sessions. It does
 not add pointer inertia to libinput or Wayland.

@@ -520,6 +520,18 @@ configured one-finger tap button after stopping active pointer inertia.
 disabled. The default is 128.
 Property: "Synaptics Pointer Inertia ClickGen TapTime"
 .TP
+.BI "Option \*qPointerInertiaTapMinContact\*q \*q" integer \*q
+Minimum contact time in milliseconds for an ordinary tap or a tap that stops
+pointer inertia. Applies while pointer inertia is enabled. 0 disables the
+filter and is the default.
+Property: "Synaptics Pointer Inertia Tap Filter"
+.TP
+.BI "Option \*qPointerInertiaTapMinRelease\*q \*q" integer \*q
+Minimum time without contact after a tap, in milliseconds. A retouch within
+this time discards the pending tap and can move the pointer. Applies while
+pointer inertia is enabled. 0 disables the filter and is the default.
+Property: "Synaptics Pointer Inertia Tap Filter"
+.TP
 .BI "Option \*qPointerInertiaDebug\*q \*q" boolean \*q
 Log pointer inertia start, rejection, retouch, click generation, and stop
 decisions to the X.Org log.
